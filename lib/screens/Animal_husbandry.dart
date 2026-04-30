@@ -9,10 +9,18 @@ class AnimalHusbandryScreen extends StatefulWidget {
   _AnimalHusbandryScreenState createState() => _AnimalHusbandryScreenState();
 }
 
-class _AnimalHusbandryScreenState extends State<AnimalHusbandryScreen> {
+class _AnimalHusbandryScreenState extends State<AnimalHusbandryScreen> with TickerProviderStateMixin {
   final _formKey = GlobalKey<FormState>();
 
   final firestore = FirebaseFirestore.instance.collection('animal_husbandry');
+  final farmersCollection = FirebaseFirestore.instance.collection('farmer_details');
+
+  // Farmer names variables
+  List<String> farmerNames = [];
+  String? selectedFarmerName;
+  bool isLoadingFarmers = true;
+  late AnimationController _controller;
+  late Animation<double> _animation;
 
   // List for વિયાણ animals
   final List<String> viyahanAnimals = [
@@ -51,6 +59,227 @@ class _AnimalHusbandryScreenState extends State<AnimalHusbandryScreen> {
   int otherSupportCount = 0;
   List<TextEditingController> otherNameControllers = [];
   List<TextEditingController> otherQtyControllers = [];
+
+  @override
+  void initState() {
+    super.initState();
+    
+    // Initialize animation controller
+    _controller = AnimationController(
+      duration: const Duration(milliseconds: 1500),
+      vsync: this,
+    )..repeat(reverse: true);
+
+    _animation = CurvedAnimation(
+      parent: _controller,
+      curve: Curves.easeInOut,
+    );
+
+    // Fetch farmer names
+    _fetchFarmerNames();
+  }
+
+  // Fetch farmer names based on ration card number
+  Future<void> _fetchFarmerNames() async {
+    if (!mounted) return;
+    setState(() => isLoadingFarmers = true);
+
+    try {
+      QuerySnapshot querySnapshot = await farmersCollection
+          .where('rationCard', isEqualTo: widget.rationCardNo)
+          .get();
+
+      // Extract names
+      final names = querySnapshot.docs
+          .map((doc) => doc['farmerName']?.toString())
+          .where((name) => name != null && name.isNotEmpty)
+          .cast<String>()
+          .toList();
+
+      if (!mounted) return;
+      setState(() {
+        farmerNames = names;
+        if (farmerNames.isNotEmpty) {
+          selectedFarmerName = farmerNames.first;
+        }
+        isLoadingFarmers = false;
+      });
+    } catch (e) {
+      print('Error fetching farmer names: $e');
+      if (!mounted) return;
+      setState(() => isLoadingFarmers = false);
+    }
+  }
+
+  // ----------------- Build -----------------
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('પશુપાલન માહિતી ઉમેરો',
+            style: TextStyle(color: Colors.white)),
+        backgroundColor: Colors.teal,
+      ),
+      body: isLoadingFarmers
+          ? Center(
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  // Animated farmer icon
+                  ScaleTransition(
+                    scale: _animation,
+                    child: const Icon(
+                      Icons.agriculture,
+                      size: 80,
+                      color: Colors.teal,
+                    ),
+                  ),
+                  
+                  const SizedBox(height: 20),
+                  
+                  // Pulsating text animation
+                  FadeTransition(
+                    opacity: _animation,
+                    child: const Text(
+                      'ખેડૂતની માહિતી લોડ કરી રહ્યા છીએ...',
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.bold,
+                        color: Colors.teal,
+                      ),
+                    ),
+                  ),
+                  
+                  const SizedBox(height: 20),
+                  
+                  // Animated progress indicator
+                  SizedBox(
+                    width: 200,
+                    child: LinearProgressIndicator(
+                      backgroundColor: Colors.grey[300],
+                      valueColor: AlwaysStoppedAnimation<Color>(Colors.teal),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                  ),
+                ],
+              ),
+            )
+          : SingleChildScrollView(
+        padding: const EdgeInsets.all(16.0),
+        child: Form(
+          key: _formKey,
+          child: Column(
+            children: [
+              // Farmer name dropdown
+              if (farmerNames.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 16.0),
+                  child: DropdownButtonFormField<String>(
+                    decoration: InputDecoration(
+                      labelText: 'ખેડૂતનું નામ પસંદ કરો',
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                    ),
+                    value: selectedFarmerName,
+                    items: farmerNames.map((String name) {
+                      return DropdownMenuItem<String>(
+                        value: name,
+                        child: Text(name),
+                      );
+                    }).toList(),
+                    onChanged: (newValue) {
+                      setState(() {
+                        selectedFarmerName = newValue;
+                      });
+                    },
+                  ),
+                ),
+              if (farmerNames.isEmpty)
+                const Padding(
+                  padding: EdgeInsets.only(bottom: 16.0),
+                  child: Text(
+                    'કોઈ ખેડૂત મળ્યો નથી',
+                    style: TextStyle(color: Colors.red),
+                  ),
+                ),
+
+              // Text fields
+              ...controllers.keys.map(buildTextField).toList(),
+
+              const SizedBox(height: 10),
+
+              // Dropdowns
+              ...dropdownValues.keys.map(buildDropdownYesNo).toList(),
+
+              // Show વિયાણ multiselect if Yes
+              if (dropdownValues['વિયાણ થયું છે'] == 'હા') ...[
+                const SizedBox(height: 20),
+                buildMultiselectField('વિયાણ થયું છે'),
+              ],
+
+              // Show "અન્ય" fields if Yes
+              if (dropdownValues['અન્ય બીજી કઈ સહાય મળી?'] == 'હા') ...[
+                const SizedBox(height: 20),
+                TextFormField(
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(
+                    labelText: 'કેટલી સહાય?',
+                    border: OutlineInputBorder(),
+                  ),
+                  onChanged: (val) {
+                    final count = int.tryParse(val) ?? 0;
+                    setState(() {
+                      otherSupportCount = count;
+                      otherNameControllers =
+                          List.generate(count, (_) => TextEditingController());
+                      otherQtyControllers =
+                          List.generate(count, (_) => TextEditingController());
+                    });
+                  },
+                ),
+                const SizedBox(height: 10),
+                ...List.generate(otherSupportCount, (index) {
+                  return Row(
+                    children: [
+                      Expanded(
+                        child: TextFormField(
+                          controller: otherNameControllers[index],
+                          decoration: InputDecoration(
+                            labelText: 'સહાય ${index + 1} નામ',
+                            border: OutlineInputBorder(),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: TextFormField(
+                          controller: otherQtyControllers[index],
+                          decoration: InputDecoration(
+                            labelText: 'સહાય ${index + 1} સંખ્યા',
+                            border: OutlineInputBorder(),
+                          ),
+                          keyboardType: TextInputType.number,
+                        ),
+                      ),
+                    ],
+                  );
+                }),
+              ],
+
+              const SizedBox(height: 20),
+              ElevatedButton(
+                onPressed: _saveForm,
+                style: ElevatedButton.styleFrom(backgroundColor: Colors.teal),
+                child: const Text('માહિતી ઉમેરો',
+                    style: TextStyle(color: Colors.white)),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 
   // ----------------- Multiselect Builder -----------------
   Widget buildMultiselectField(String label) {
@@ -157,98 +386,6 @@ class _AnimalHusbandryScreenState extends State<AnimalHusbandryScreen> {
     );
   }
 
-  // ----------------- Build -----------------
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('પશુપાલન માહિતી ઉમેરો',
-            style: TextStyle(color: Colors.white)),
-        backgroundColor: Colors.teal,
-      ),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.all(16.0),
-        child: Form(
-          key: _formKey,
-          child: Column(
-            children: [
-              // Text fields
-              ...controllers.keys.map(buildTextField).toList(),
-
-              const SizedBox(height: 10),
-
-              // Dropdowns
-              ...dropdownValues.keys.map(buildDropdownYesNo).toList(),
-
-              // Show વિયાણ multiselect if Yes
-              if (dropdownValues['વિયાણ થયું છે'] == 'હા') ...[
-                const SizedBox(height: 20),
-                buildMultiselectField('વિયાણ થયું છે'),
-              ],
-
-              // Show "અન્ય" fields if Yes
-              if (dropdownValues['અન્ય બીજી કઈ સહાય મળી?'] == 'હા') ...[
-                const SizedBox(height: 20),
-                TextFormField(
-                  keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(
-                    labelText: 'કેટલી સહાય?',
-                    border: OutlineInputBorder(),
-                  ),
-                  onChanged: (val) {
-                    final count = int.tryParse(val) ?? 0;
-                    setState(() {
-                      otherSupportCount = count;
-                      otherNameControllers =
-                          List.generate(count, (_) => TextEditingController());
-                      otherQtyControllers =
-                          List.generate(count, (_) => TextEditingController());
-                    });
-                  },
-                ),
-                const SizedBox(height: 10),
-                ...List.generate(otherSupportCount, (index) {
-                  return Row(
-                    children: [
-                      Expanded(
-                        child: TextFormField(
-                          controller: otherNameControllers[index],
-                          decoration: InputDecoration(
-                            labelText: 'સહાય ${index + 1} નામ',
-                            border: OutlineInputBorder(),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: TextFormField(
-                          controller: otherQtyControllers[index],
-                          decoration: InputDecoration(
-                            labelText: 'સહાય ${index + 1} સંખ્યા',
-                            border: OutlineInputBorder(),
-                          ),
-                          keyboardType: TextInputType.number,
-                        ),
-                      ),
-                    ],
-                  );
-                }),
-              ],
-
-              const SizedBox(height: 20),
-              ElevatedButton(
-                onPressed: _saveForm,
-                style: ElevatedButton.styleFrom(backgroundColor: Colors.teal),
-                child: const Text('માહિતી ઉમેરો',
-                    style: TextStyle(color: Colors.white)),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
   // ----------------- Helpers -----------------
   Widget buildTextField(String label) {
     return Padding(
@@ -294,7 +431,16 @@ class _AnimalHusbandryScreenState extends State<AnimalHusbandryScreen> {
 
   void _saveForm() async {
     if (_formKey.currentState!.validate()) {
+      // Validate farmer name selection
+      if (selectedFarmerName == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text("ખેડૂતનું નામ પસંદ કરો")),
+        );
+        return;
+      }
+
       final data = {
+        'farmer_name': selectedFarmerName,
         'rationCardNo': widget.rationCardNo,
         'timestamp': FieldValue.serverTimestamp(),
       };
@@ -332,11 +478,35 @@ class _AnimalHusbandryScreenState extends State<AnimalHusbandryScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text("માહિતી સફળતાપૂર્વક સાચવાઈ")),
       );
+
+      // Reset form
+      setState(() {
+        selectedFarmerName = farmerNames.isNotEmpty ? farmerNames.first : null;
+        dropdownValues.updateAll((key, value) => null);
+        multiselectValues.updateAll((key, value) => []);
+        for (final controller in controllers.values) {
+          controller.clear();
+        }
+        for (final controller in animalQuantityControllers.values) {
+          controller.dispose();
+        }
+        animalQuantityControllers.clear();
+        otherSupportCount = 0;
+        for (final controller in otherNameControllers) {
+          controller.dispose();
+        }
+        for (final controller in otherQtyControllers) {
+          controller.dispose();
+        }
+        otherNameControllers.clear();
+        otherQtyControllers.clear();
+      });
     }
   }
 
   @override
   void dispose() {
+    _controller.dispose();
     for (final c in controllers.values) {
       c.dispose();
     }

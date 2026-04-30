@@ -9,6 +9,7 @@ import 'package:intl/intl.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:universal_html/html.dart' as html;
 //import 'dart:html' as html;
 import 'dart:async';
 
@@ -39,12 +40,20 @@ class ExportUtils {
       final fileName = '${fileNamePrefix}_${DateTime.now().millisecondsSinceEpoch}.xlsx';
 
       if (kIsWeb) {
-        // final blob = html.Blob([encodedBytes]);
-        // final url = html.Url.createObjectUrlFromBlob(blob);
-        // final anchor = html.AnchorElement(href: url)
-        //   ..setAttribute('download', fileName)
-        //   ..click();
-        // html.Url.revokeObjectUrl(url);
+        // Web export implementation
+        final blob = html.Blob([encodedBytes], 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+        final url = html.Url.createObjectUrlFromBlob(blob);
+        final anchor = html.AnchorElement(href: url)
+          ..setAttribute('download', fileName)
+          ..click();
+        html.Url.revokeObjectUrl(url);
+        
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Excel file downloaded successfully!'),
+            backgroundColor: Colors.green,
+          ),
+        );
       } else {
         await requestStoragePermission();
 
@@ -57,7 +66,10 @@ class ExportUtils {
     } catch (e) {
       print("Error exporting to Excel: $e");
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Export failed: ${e.toString()}')),
+        SnackBar(
+          content: Text('Export failed: ${e.toString()}'),
+          backgroundColor: Colors.red,
+        ),
       );
     }
   }

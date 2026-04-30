@@ -52,7 +52,7 @@ class _LoginScreenState extends State<LoginScreen> {
           // Navigate to user dashboard or any other screen
           Navigator.pushAndRemoveUntil(
             context,
-            MaterialPageRoute(builder: (context) => AdminDashboard()),
+            MaterialPageRoute(builder: (context) => UserHomeScreen()),
             (Route<dynamic> route) => false,
           );
         }

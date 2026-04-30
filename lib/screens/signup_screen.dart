@@ -18,7 +18,7 @@ class _SignUpScreenState extends State<SignUpScreen> {
   final TextEditingController _passwordController = TextEditingController();
   final TextEditingController _nameController = TextEditingController();
   final TextEditingController _numberController = TextEditingController();
-  String _role = 'user';  // Set default role to 'user'
+  String _role = 'admin';  // Set default role to 'user'
   bool _isLoading = false;
 
   Future<void> _signUp() async {

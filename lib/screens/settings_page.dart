@@ -1,15 +1,16 @@
 import 'package:apmc/screens/add_Product_info.dart';
 import 'package:apmc/screens/add_order_info.dart';
-import 'package:apmc/screens/add_sales_info.dart';
+import 'package:apmc/screens/farm_expense_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:apmc/screens/add_shop_info.dart';
 import 'package:apmc/screens/animal_husbandry.dart';
 import 'package:apmc/screens/login_screen.dart';
 import 'package:apmc/screens/user_home_screen.dart';
+import 'package:apmc/screens/farm_expense_screen.dart';
+import 'package:apmc/screens/edit_farm_expense_screen.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
-import 'package:apmc/screens/add_Product_info.dart';
 
 class AdminDashboard extends StatelessWidget {
   AdminDashboard({super.key});

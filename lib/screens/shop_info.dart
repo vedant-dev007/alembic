@@ -7,9 +7,11 @@ import 'package:path/path.dart' as p;
 import 'package:open_filex/open_filex.dart';
 import 'package:intl/intl.dart';
 import 'package:permission_handler/permission_handler.dart';
+import 'package:provider/provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'dart:async';
+import 'package:universal_html/html.dart' as html;
 
 class MergedFarmerDataScreen extends StatefulWidget {
   @override
@@ -22,7 +24,7 @@ class _MergedFarmerDataScreenState extends State<MergedFarmerDataScreen> {
   bool _isLoading = true;
   bool _hasMore = true;
   DocumentSnapshot? _lastDocument;
-  final int _pageSize = 10;
+  final int _pageSize = 50;
   final ScrollController _scrollController = ScrollController();
   final List<ColumnDef> _columnDefs = [];
 
@@ -69,20 +71,22 @@ class _MergedFarmerDataScreenState extends State<MergedFarmerDataScreen> {
             value.toString().toLowerCase().contains(_searchQuery));
       }).toList();
     }
+    print("DEBUG: Filtered to ${_filteredData.length} records");
   }
 
-void _initializeColumnDefs() {
+  void _initializeColumnDefs() {
     _columnDefs.addAll([
       ColumnDef('Ration Card No', 'rationCardNo', TextAlign.center),
       ColumnDef('Farmer Name', 'farmerName', TextAlign.left),
       ColumnDef('Village', 'village', TextAlign.left),
       ColumnDef('Block', 'block', TextAlign.left),
       ColumnDef('Mobile', 'mobile', TextAlign.center),
-      ColumnDef('Own Land Size (Bigha)', 'landSize', TextAlign.center),
-      ColumnDef('rentedLandSize (Bigha)', 'rentedLandSize', TextAlign.center),
+      // Land Size Fields from farm_expenses (NOT farmer_details)
+      ColumnDef('Own Land Size (Bigha)', 'ownLandSize', TextAlign.center),
+      ColumnDef('Rented Land Size (Bigha)', 'rentedLandSize', TextAlign.center),
+      ColumnDef('Survey Numbers', 'surveyNumbers', TextAlign.left),
       ColumnDef('Field Name', 'fieldName', TextAlign.left),
       ColumnDef('District', 'district', TextAlign.left),
-      ColumnDef('Survey Numbers', 'surveyNumbers', TextAlign.left),
       
       // Crop details
       ColumnDef('Crop', 'crop', TextAlign.left),
@@ -138,9 +142,6 @@ void _initializeColumnDefs() {
       ColumnDef('Other Products Value', 'otherProductsValue', TextAlign.center),
       
       // Additional fields from fieldKeys
-      // ColumnDef('Monsoon Other', 'monsoonOther', TextAlign.left),
-      // ColumnDef('Winter Other', 'winterOther', TextAlign.left),
-      // ColumnDef('Summer Other', 'summerOther', TextAlign.left),
       ColumnDef('Diseases Other', 'diseasesOther', TextAlign.left),
       ColumnDef('Pests Other', 'pestsOther', TextAlign.left),
       ColumnDef('Edible Other', 'edibleOther', TextAlign.left),
@@ -154,14 +155,19 @@ void _initializeColumnDefs() {
   }
 
   void _scrollListener() {
-    if (_scrollController.position.pixels ==
-        _scrollController.position.maxScrollExtent) {
+    if (_scrollController.position.pixels >=
+        _scrollController.position.maxScrollExtent * 0.8) {
       _fetchNextPage();
     }
   }
 
   Future<void> _fetchFirstPage() async {
-    setState(() => _isLoading = true);
+    setState(() {
+      _isLoading = true;
+      _mergedData = [];
+      _lastDocument = null;
+      _hasMore = true;
+    });
     await _fetchMergedData();
     setState(() => _isLoading = false);
   }
@@ -174,7 +180,7 @@ void _initializeColumnDefs() {
   }
 
   String _formatTimestamp(dynamic timestamp) {
-    if (timestamp == null) return '';
+    if (timestamp == null) return '-';
     if (timestamp is Timestamp) {
       return DateFormat('dd MMM yyyy HH:mm').format(timestamp.toDate());
     }
@@ -182,296 +188,312 @@ void _initializeColumnDefs() {
   }
 
   String _formatArray(dynamic value) {
-    if (value == null) return '';
+    if (value == null) return '-';
     if (value is List) {
-      return value.join(', ');
+      return value.isEmpty ? '-' : value.join(', ');
     }
     return value.toString();
   }
 
-  Future<void> _fetchMergedData() async {
-    try {
-      // Fetch paginated farmer details
-      Query farmerQuery = FirebaseFirestore.instance
-          .collection('farmer_details')
-          .orderBy('timestamp', descending: true)
-          .limit(_pageSize);
-
-      if (_lastDocument != null) {
-        farmerQuery = farmerQuery.startAfterDocument(_lastDocument!);
-      }
-
-      final farmerSnapshot = await farmerQuery.get();
-      if (farmerSnapshot.docs.isEmpty) {
-        setState(() => _hasMore = false);
-        return;
-      }
-
-      _lastDocument = farmerSnapshot.docs.last;
-
-      // Extract ration card numbers and farmer names
-      List<String> rationCardNos = [];
-      Map<String, String> farmerNameMap = {}; // Map ration card to farmer name
-      
-      for (var doc in farmerSnapshot.docs) {
-        final farmerData = doc.data() as Map<String, dynamic>;
-        final rationCard = farmerData['rationCard']?.toString() ?? '';
-        final farmerName = farmerData['farmerName']?.toString() ?? '';
-        
-        if (rationCard.isNotEmpty) {
-          rationCardNos.add(rationCard);
-          farmerNameMap[rationCard] = farmerName;
-        }
-      }
-
-      // Fetch corresponding crop details
-      final cropSnapshot = await FirebaseFirestore.instance
-          .collection('farm_expenses')
-          .where('ration_card_no', whereIn: rationCardNos)
-          .get();
-
-      print("Found ${cropSnapshot.docs.length} expense records for ${rationCardNos.length} ration cards");
-
-      // Create mapping for quick lookup with ration card matching only
-      Map<String, List<Map<String, dynamic>>> cropMap = {};
-      for (var doc in cropSnapshot.docs) {
-        final cropData = doc.data() as Map<String, dynamic>;
-        final rationCard = cropData['ration_card_no']?.toString() ?? '';
-        
-        if (rationCard.isNotEmpty) {
-          if (!cropMap.containsKey(rationCard)) {
-            cropMap[rationCard] = [];
-          }
-          cropMap[rationCard]!.add(cropData);
-        }
-      }
-
-      // Merge data
-      List<Map<String, dynamic>> pageData = [];
-      for (var farmerDoc in farmerSnapshot.docs) {
-        final farmerData = farmerDoc.data() as Map<String, dynamic>;
-        final rationCard = farmerData['rationCard']?.toString() ?? '';
-        final farmerName = farmerData['farmerName']?.toString() ?? '';
-        
-        // Skip if no matching expense document with same ration card
-        if (!cropMap.containsKey(rationCard)) {
-          print("No expense records for farmer: $farmerName with ration card: $rationCard");
-          continue;
-        }
-        
-        // Create an entry for EACH expense record with this ration card
-        for (var cropData in cropMap[rationCard]!) {
-          // Validate mandatory fields in farmer details
-          bool hasAllFarmerFields = _mandatoryFarmerFields.every(
-            (field) => farmerData.containsKey(field) && farmerData[field] != null
-          );
-          
-          // Validate mandatory fields in expense details
-          bool hasAllExpenseFields = _mandatoryExpenseFields.every(
-            (field) => cropData.containsKey(field) && cropData[field] != null
-          );
-          
-          // Skip if any mandatory fields are missing
-          if (!hasAllFarmerFields || !hasAllExpenseFields) {
-            print("Missing mandatory fields for farmer: $farmerName");
-            if (!hasAllFarmerFields) {
-              print("Missing farmer fields: ${_mandatoryFarmerFields.where((field) => !farmerData.containsKey(field) || farmerData[field] == null).toList()}");
-            }
-            if (!hasAllExpenseFields) {
-              print("Missing expense fields: ${_mandatoryExpenseFields.where((field) => !cropData.containsKey(field) || cropData[field] == null).toList()}");
-            }
-            continue;
-          }
-
-          // Calculate net income
-          final totalIncome = (cropData['total_income'] as num?)?.toDouble() ?? 0;
-          final totalExpense =
-              (cropData['total_expense'] as num?)?.toDouble() ?? 0;
-          final netIncome = totalIncome - totalExpense;
-
-          // Format survey numbers
-          final surveyNumbers = farmerData['surveyNumbers'] is List
-              ? (farmerData['surveyNumbers'] as List).join(', ')
-              : farmerData['surveyNumbers']?.toString() ?? '';
-
-          // Format diseases and pests
-          final diseases = _formatArray(cropData['diseases']);
-          final pests = _formatArray(cropData['pests']);
-          
-          // Format fertilizers used
-          final fertilizersUsed = _formatArray(cropData['fertilizers_used']);
-
-          pageData.add({
-          'rationCardNo': rationCard,
-          'farmerName': farmerName,
-          'village': farmerData['village'] ?? '',
-          'block': farmerData['block'] ?? '',
-          'mobile': farmerData['mobile'] ?? '',
-          'landSize': farmerData['landSize']?.toString() ?? '',
-          'rentedLandSize': farmerData['rentedLandSize']?.toString() ?? '',
-          'fieldName': farmerData['fieldName'] ?? '',
-          'district': farmerData['district'] ?? '',
-          'surveyNumbers': surveyNumbers,
-          'farmerTimestamp': _formatTimestamp(farmerData['timestamp']),
-
-          // Crop details
-          'crop': cropData['crop'] ?? '',
-          'cropType': cropData['crop_type'] ?? '',
-          'season': cropData['season'] ?? '',
-          'Crop cultivation area': cropData['Crop cultivation area'] ?? '',
-          
-          // Land preparation
-          'landPrepBefore': cropData['land_preparation_before_planting'] ?? '',
-          'landPreparationCost': cropData['land_preparation_cost']?.toString() ?? '',
-          
-          // Seeds and planting
-          'seedCost': cropData['seed_cost']?.toString() ?? '',
-          'transplantCost': cropData['transplant_cost']?.toString() ?? '',
-          
-          // Fertilizers
-          'dapQuantity': cropData['dap_quantity']?.toString() ?? '',
-          'dapCost': cropData['dap_cost']?.toString() ?? '',
-          'ureaQuantity': cropData['urea_quantity']?.toString() ?? '',
-          'ureaCost': cropData['urea_cost']?.toString() ?? '',
-          'sspQuantity': cropData['ssp_quantity']?.toString() ?? '',
-          'sspCost': cropData['ssp_cost']?.toString() ?? '',
-          'npkQuantity': cropData['npk_quantity']?.toString() ?? '',
-          'npkCost': cropData['npk_cost']?.toString() ?? '',
-          'bioFertilizerQuantity': cropData['bio_fertilizer_quantity']?.toString() ?? '',
-          'bioFertilizerCost': cropData['bio_fertilizer_cost']?.toString() ?? '',
-          
-          // Weed and pest control
-          'weedicidesCost': cropData['weedicides_cost']?.toString() ?? '',
-          'diseases': diseases,
-          'pests': pests,
-          'diseaseControlCost': cropData['disease_control_cost']?.toString() ?? '',
-          'pesticidesCost': cropData['pesticides_cost']?.toString() ?? '',
-          
-          // Irrigation
-          'irrigationCount': cropData['irrigation_count']?.toString() ?? '',
-          'irrigationCost': cropData['irrigation_cost']?.toString() ?? '',
-          
-          // Harvest and labor
-          'harvestCost': cropData['harvest_cost']?.toString() ?? '',
-          'laborCost': cropData['labor_cost']?.toString() ?? '',
-          'otherCost': cropData['other_cost']?.toString() ?? '',
-          
-          // Production and income
-          'totalProduction': cropData['total_production']?.toString() ?? '',
-          'sellingPrice': cropData['selling_price']?.toString() ?? '',
-          'totalIncome': totalIncome.toStringAsFixed(2),
-          'totalExpense': totalExpense.toStringAsFixed(2),
-          'netIncome': netIncome.toStringAsFixed(2),
-          
-          // Other products
-          'otherProducts': cropData['other_products']?.toString() ?? '',
-          'otherProductsValue': cropData['other_products_value']?.toString() ?? '',
-          
-          // Additional fields from fieldKeys
-          // 'monsoonOther': cropData['monsoon_other'] ?? '',
-          // 'winterOther': cropData['winter_other'] ?? '',
-          // 'summerOther': cropData['summer_other'] ?? '',
-          'diseasesOther': cropData['diseases_other'] ?? '',
-          'pestsOther': cropData['pests_other'] ?? '',
-          'edibleOther': cropData['edible_other'] ?? '',
-          'vegetableOther': cropData['vegetable_other'] ?? '',
-          'horticultureOther': cropData['horticulture_other'] ?? '',
-          
-          'expenseTimestamp': _formatTimestamp(cropData['timestamp']),
-        });
-        }
-      }
-
-      print("Successfully merged ${pageData.length} records");
-
-      setState(() {
-        _mergedData.addAll(pageData);
-        _filterData();
-      });
-    } catch (e) {
-      print("Error fetching data: $e");
-    }
+  // Helper function to format field values for display
+  String _formatValueForDisplay(dynamic value) {
+    if (value == null) return '-';
+    final strValue = value.toString().trim();
+    return strValue.isEmpty ? '-' : strValue;
   }
 
-  // New function to fetch ALL data for Excel export
-  Future<List<Map<String, dynamic>>> _fetchAllDataForExcel() async {
-    List<Map<String, dynamic>> allData = [];
+  Future<void> _fetchMergedData() async {
+  try {
+    print("=== SCREEN FETCH: Starting ===");
     
-    try {
-      // Show loading dialog
-      showDialog(
-        context: context,
-        barrierDismissible: false,
-        builder: (BuildContext context) {
-          return AlertDialog(
-            content: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                CircularProgressIndicator(),
-                SizedBox(height: 16),
-                Text('Preparing data for export...'),
-              ],
-            ),
-          );
-        },
-      );
+    // Fetch paginated expense records (instead of farmers)
+    // This ensures every expense is shown even if there are thousands of farmers
+    Query expenseQuery = FirebaseFirestore.instance
+        .collection('farm_expenses')
+        .orderBy('timestamp', descending: true)
+        .limit(_pageSize);
 
-      // Fetch all farmer details
-      final farmerSnapshot = await FirebaseFirestore.instance
-          .collection('farmer_details')
-          .get();
+    if (_lastDocument != null) {
+      print("SCREEN: Starting after last document");
+      expenseQuery = expenseQuery.startAfterDocument(_lastDocument!);
+    }
 
-      // Create a map of ration card to farmer data
-      Map<String, Map<String, dynamic>> farmerMap = {};
-      for (var doc in farmerSnapshot.docs) {
-        final farmerData = doc.data() as Map<String, dynamic>;
-        final rationCard = farmerData['rationCard']?.toString() ?? '';
-        if (rationCard.isNotEmpty) {
-          farmerMap[rationCard] = farmerData;
+    final expenseSnapshot = await expenseQuery.get();
+    if (!mounted) return;
+    print("SCREEN: Fetched ${expenseSnapshot.docs.length} expense records");
+    
+    if (expenseSnapshot.docs.isEmpty) {
+      setState(() {
+        _hasMore = false;
+        print("SCREEN: No more expense records");
+      });
+      return;
+    }
+
+    _lastDocument = expenseSnapshot.docs.last;
+    print("SCREEN: Set last document for pagination");
+
+    // Collect unique ration cards from the expenses
+    Set<String> allRationCards = Set();
+    for (var doc in expenseSnapshot.docs) {
+      final data = doc.data() as Map<String, dynamic>;
+      final rationCard = data['ration_card_no']?.toString().trim() ?? '';
+      if (rationCard.isNotEmpty) {
+        allRationCards.add(rationCard);
+      }
+    }
+
+    print("SCREEN: Unique ration cards in batch: ${allRationCards.length}");
+
+    // Convert Set to List for whereIn query to fetch farmer details
+    List<String> rationCardList = allRationCards.toList();
+    Map<String, Map<String, dynamic>> farmerDataMap = {};
+
+    if (rationCardList.isNotEmpty) {
+      // Fetch corresponding farmer details in batches
+      int batchSize = 25; 
+      for (int i = 0; i < rationCardList.length; i += batchSize) {
+        int end = i + batchSize < rationCardList.length ? i + batchSize : rationCardList.length;
+        List<String> batch = rationCardList.sublist(i, end);
+        
+        try {
+          final farmerSnapshot = await FirebaseFirestore.instance
+              .collection('farmer_details')
+              .where('rationCard', whereIn: batch)
+              .get();
+          
+          for (var doc in farmerSnapshot.docs) {
+            final farmerData = doc.data() as Map<String, dynamic>;
+            final rationCard = farmerData['rationCard']?.toString().trim() ?? '';
+            final farmerName = farmerData['farmerName']?.toString().trim() ?? '';
+            if (rationCard.isNotEmpty && farmerName.isNotEmpty) {
+              final compositeKey = '${rationCard.toLowerCase()}|${farmerName.toLowerCase()}';
+              farmerDataMap[compositeKey] = farmerData;
+            }
+          }
+        } catch (e) {
+          print("SCREEN: Error fetching farmer batch: $e");
         }
       }
+    }
 
-      // Fetch all expense records
-      final cropSnapshot = await FirebaseFirestore.instance
-          .collection('farm_expenses')
-          .get();
+    print("SCREEN: Farmer records found: ${farmerDataMap.length}");
 
-      // Process each expense record
-      for (var cropDoc in cropSnapshot.docs) {
-        final cropData = cropDoc.data() as Map<String, dynamic>;
-        final rationCard = cropData['ration_card_no']?.toString() ?? '';
+    // Merge data
+    List<Map<String, dynamic>> pageData = [];
+    int matchCount = 0;
+    int noMatchCount = 0;
+    
+    for (var doc in expenseSnapshot.docs) {
+      final cropData = doc.data() as Map<String, dynamic>;
+      final rationCard = cropData['ration_card_no']?.toString().trim() ?? '';
+      final farmerName = cropData['farmer_name']?.toString().trim() ?? '';
+      final compositeKey = '${rationCard.toLowerCase()}|${farmerName.toLowerCase()}';
+      
+      if (!farmerDataMap.containsKey(compositeKey)) {
+        noMatchCount++;
+        continue;
+      }
+      
+      matchCount++;
+      final farmerData = farmerDataMap[compositeKey]!;
+
+      // Validate mandatory fields
+      bool hasAllFarmerFields = _mandatoryFarmerFields.every(
+        (field) => farmerData.containsKey(field) && farmerData[field] != null
+      );
+      
+      bool hasAllExpenseFields = _mandatoryExpenseFields.every(
+        (field) => cropData.containsKey(field) && cropData[field] != null
+      );
+      
+      if (!hasAllFarmerFields || !hasAllExpenseFields) {
+        continue;
+      }
+
+      // Calculate net income
+      final totalIncome = (cropData['total_income'] as num?)?.toDouble() ?? 0;
+      final totalExpense = (cropData['total_expense'] as num?)?.toDouble() ?? 0;
+      final netIncome = totalIncome - totalExpense;
+
+      // Format arrays
+      final surveyNumbers = _formatArray(cropData['survey_numbers']);
+      final diseases = _formatArray(cropData['diseases']);
+      final pests = _formatArray(cropData['pests']);
+
+      pageData.add({
+        'rationCardNo': _formatValueForDisplay(rationCard),
+        'farmerName': _formatValueForDisplay(farmerName),
+        'village': _formatValueForDisplay(farmerData['village']),
+        'block': _formatValueForDisplay(farmerData['block']),
+        'mobile': _formatValueForDisplay(farmerData['mobile']),
+        'ownLandSize': _formatValueForDisplay(cropData['own_land_size']),
+        'rentedLandSize': _formatValueForDisplay(cropData['rented_land_size']),
+        'surveyNumbers': _formatValueForDisplay(surveyNumbers),
+        'fieldName': _formatValueForDisplay(farmerData['fieldName']),
+        'district': _formatValueForDisplay(farmerData['district']),
+        'farmerTimestamp': _formatTimestamp(farmerData['timestamp']),
+
+        // Crop details
+        'crop': _formatValueForDisplay(cropData['crop']),
+        'cropType': _formatValueForDisplay(cropData['crop_type']),
+        'season': _formatValueForDisplay(cropData['season']),
+        'Crop cultivation area': _formatValueForDisplay(cropData['Crop cultivation area']),
         
-        if (rationCard.isNotEmpty && farmerMap.containsKey(rationCard)) {
-          final farmerData = farmerMap[rationCard]!;
+        // Land preparation
+        'landPrepBefore': _formatValueForDisplay(cropData['land_preparation_before_planting']),
+        'landPreparationCost': _formatValueForDisplay(cropData['land_preparation_cost']),
+        
+        // Seeds and planting
+        'seedCost': _formatValueForDisplay(cropData['seed_cost']),
+        'transplantCost': _formatValueForDisplay(cropData['transplant_cost']),
+        
+        // Fertilizers
+        'dapQuantity': _formatValueForDisplay(cropData['dap_quantity']),
+        'dapCost': _formatValueForDisplay(cropData['dap_cost']),
+        'ureaQuantity': _formatValueForDisplay(cropData['urea_quantity']),
+        'ureaCost': _formatValueForDisplay(cropData['urea_cost']),
+        'sspQuantity': _formatValueForDisplay(cropData['ssp_quantity']),
+        'sspCost': _formatValueForDisplay(cropData['ssp_cost']),
+        'npkQuantity': _formatValueForDisplay(cropData['npk_quantity']),
+        'npkCost': _formatValueForDisplay(cropData['npk_cost']),
+        'bioFertilizerQuantity': _formatValueForDisplay(cropData['bio_fertilizer_quantity']),
+        'bioFertilizerCost': _formatValueForDisplay(cropData['bio_fertilizer_cost']),
+        
+        // Weed and pest control
+        'weedicidesCost': _formatValueForDisplay(cropData['weedicides_cost']),
+        'diseases': _formatValueForDisplay(diseases),
+        'pests': _formatValueForDisplay(pests),
+        'diseaseControlCost': _formatValueForDisplay(cropData['disease_control_cost']),
+        'pesticidesCost': _formatValueForDisplay(cropData['pesticides_cost']),
+        
+        // Irrigation
+        'irrigationCount': _formatValueForDisplay(cropData['irrigation_count']),
+        'irrigationCost': _formatValueForDisplay(cropData['irrigation_cost']),
+        
+        // Harvest and labor
+        'harvestCost': _formatValueForDisplay(cropData['harvest_cost']),
+        'laborCost': _formatValueForDisplay(cropData['labor_cost']),
+        'otherCost': _formatValueForDisplay(cropData['other_cost']),
+        
+        // Production and income
+        'totalProduction': _formatValueForDisplay(cropData['total_production']),
+        'sellingPrice': _formatValueForDisplay(cropData['selling_price']),
+        'totalIncome': totalIncome == 0 ? '-' : totalIncome.toStringAsFixed(2),
+        'totalExpense': totalExpense == 0 ? '-' : totalExpense.toStringAsFixed(2),
+        'netIncome': netIncome == 0 ? '-' : netIncome.toStringAsFixed(2),
+        
+        // Other products
+        'otherProducts': _formatValueForDisplay(cropData['other_products']),
+        'otherProductsValue': _formatValueForDisplay(cropData['other_products_value']),
+        
+        // Additional fields from fieldKeys
+        'diseasesOther': _formatValueForDisplay(cropData['diseases_other']),
+        'pestsOther': _formatValueForDisplay(cropData['pests_other']),
+        'edibleOther': _formatValueForDisplay(cropData['edible_other']),
+        'vegetableOther': _formatValueForDisplay(cropData['vegetable_other']),
+        'horticultureOther': _formatValueForDisplay(cropData['horticulture_other']),
+        
+        'expenseTimestamp': _formatTimestamp(cropData['timestamp']),
+      });
+    }
+
+    print("=== SCREEN SUMMARY ===");
+    print("Expenses in batch: ${expenseSnapshot.docs.length}");
+    print("Matched: $matchCount, No match: $noMatchCount");
+    print("New merged records: ${pageData.length}");
+    print("Total screen records now: ${_mergedData.length + pageData.length}");
+    print("=== END SUMMARY ===");
+
+    if (!mounted) return;
+
+    setState(() {
+      _mergedData.addAll(pageData);
+      _filterData();
+      
+      if (expenseSnapshot.docs.length < _pageSize) {
+        _hasMore = false;
+      }
+    });
+  } catch (e) {
+    print("Error fetching merged data: $e");
+    setState(() {
+      _isLoading = false;
+    });
+  }
+}
+
+  // Fetch ALL data for Excel export - Using SAME LOGIC as screen but with original values
+ Future<List<Map<String, dynamic>>> _fetchAllDataForExcel() async {
+  List<Map<String, dynamic>> allData = [];
+  
+  try {
+    print("=== EXCEL: Starting data fetch ===");
+    
+    // Fetch all farmer details
+    final farmerSnapshot = await FirebaseFirestore.instance
+        .collection('farmer_details')
+        .get();
+
+    print("EXCEL: Found ${farmerSnapshot.docs.length} total farmer documents");
+    
+    // Create a map of NORMALIZED COMPOSITE KEY to farmer data
+    Map<String, Map<String, dynamic>> farmerMap = {};
+    for (var doc in farmerSnapshot.docs) {
+      final farmerData = doc.data() as Map<String, dynamic>;
+      final rationCard = farmerData['rationCard']?.toString().trim() ?? '';
+      final farmerName = farmerData['farmerName']?.toString().trim() ?? '';
+      if (rationCard.isNotEmpty && farmerName.isNotEmpty) {
+        final compositeKey = '${rationCard.toLowerCase()}|${farmerName.toLowerCase()}';
+        farmerMap[compositeKey] = farmerData;
+      }
+    }
+
+    print("EXCEL: Farmer map has ${farmerMap.length} entries");
+
+    // Fetch all expense records
+    final cropSnapshot = await FirebaseFirestore.instance
+        .collection('farm_expenses')
+        .get();
+
+    print("EXCEL: Found ${cropSnapshot.docs.length} total expense records");
+
+    // Process each expense record with NORMALIZED COMPOSITE KEY matching
+    int matchCount = 0;
+    
+    for (var cropDoc in cropSnapshot.docs) {
+      final cropData = cropDoc.data() as Map<String, dynamic>;
+      final rationCard = cropData['ration_card_no']?.toString().trim() ?? '';
+      final farmerName = cropData['farmer_name']?.toString().trim() ?? '';
+      
+      if (rationCard.isNotEmpty && farmerName.isNotEmpty) {
+        final compositeKey = '${rationCard.toLowerCase()}|${farmerName.toLowerCase()}';
+        
+        if (farmerMap.containsKey(compositeKey)) {
+          matchCount++;
+          final farmerData = farmerMap[compositeKey]!;
           
           // Calculate net income
           final totalIncome = (cropData['total_income'] as num?)?.toDouble() ?? 0;
           final totalExpense = (cropData['total_expense'] as num?)?.toDouble() ?? 0;
           final netIncome = totalIncome - totalExpense;
 
-          // Format survey numbers
-          final surveyNumbers = farmerData['surveyNumbers'] is List
-              ? (farmerData['surveyNumbers'] as List).join(', ')
-              : farmerData['surveyNumbers']?.toString() ?? '';
-
-          // Format diseases and pests
+          // Format arrays
+          final surveyNumbers = _formatArray(cropData['survey_numbers']);
           final diseases = _formatArray(cropData['diseases']);
           final pests = _formatArray(cropData['pests']);
-          
-          // Format fertilizers used
-          final fertilizersUsed = _formatArray(cropData['fertilizers_used']);
 
           allData.add({
             'rationCardNo': rationCard,
-            'farmerName': farmerData['farmerName'] ?? '',
+            'farmerName': farmerName,
             'village': farmerData['village'] ?? '',
             'block': farmerData['block'] ?? '',
             'mobile': farmerData['mobile'] ?? '',
-            'landSize': farmerData['landSize']?.toString() ?? '',
-            'rentedLandSize': farmerData['rentedLandSize']?.toString() ?? '',
+            'ownLandSize': cropData['own_land_size']?.toString() ?? '',
+            'rentedLandSize': cropData['rented_land_size']?.toString() ?? '',
+            'surveyNumbers': surveyNumbers,
             'fieldName': farmerData['fieldName'] ?? '',
             'district': farmerData['district'] ?? '',
-            'surveyNumbers': surveyNumbers,
             'farmerTimestamp': _formatTimestamp(farmerData['timestamp']),
 
             // Crop details
@@ -528,9 +550,6 @@ void _initializeColumnDefs() {
             'otherProductsValue': cropData['other_products_value']?.toString() ?? '',
             
             // Additional fields from fieldKeys
-            // 'monsoonOther': cropData['monsoon_other'] ?? '',
-            // 'winterOther': cropData['winter_other'] ?? '',
-            // 'summerOther': cropData['summer_other'] ?? '',
             'diseasesOther': cropData['diseases_other'] ?? '',
             'pestsOther': cropData['pests_other'] ?? '',
             'edibleOther': cropData['edible_other'] ?? '',
@@ -541,80 +560,229 @@ void _initializeColumnDefs() {
           });
         }
       }
-
-      // Close the loading dialog
-      Navigator.of(context).pop();
-      return allData;
-    } catch (e) {
-      // Close the loading dialog on error
-      Navigator.of(context).pop();
-      print("Error fetching all data for Excel: $e");
-      throw e;
     }
-  }
 
-Future<void> _exportToExcel(BuildContext context) async {
+    print("=== EXCEL SUMMARY ===");
+    print("Total exported records: ${allData.length}");
+    print("=== END EXCEL DEBUG ===");
+
+    return allData;
+  } catch (e) {
+    print("Error fetching all data for Excel: $e");
+    throw e;
+  }
+}
+
+   Future<void> _exportToExcel(BuildContext context) async {
     try {
+      // Show export progress dialog
+      showDialog(
+        context: context,
+        barrierDismissible: false,
+        builder: (BuildContext context) {
+          return AlertDialog(
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                CircularProgressIndicator(),
+                SizedBox(height: 16),
+                Text('Exporting data to Excel...'),
+            ],
+          ),
+        );
+      },
+    );
+
       // Fetch ALL data for Excel export
       final allData = await _fetchAllDataForExcel();
       
+      // Close the initial dialog and show progress dialog
+      if (!mounted) return;
+      Navigator.of(context).pop();
+      
+      showDialog(
+        context: context,
+        barrierDismissible: false,
+        builder: (BuildContext context) {
+          return AlertDialog(
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                CircularProgressIndicator(),
+                SizedBox(height: 16),
+                Text('Generating Excel file...\nRecords: ${allData.length}'),
+              ],
+            ),
+          );
+        },
+      );
+
+      print("Starting Excel export with ${allData.length} records");
+
+      // Create Excel with optimized settings for large datasets
       final excel = Excel.createExcel();
       final sheet = excel['Farmer Data'];
 
       // Add headers
-      sheet.appendRow(_columnDefs.map((col) => col.header).toList());
+      List<String> headers = _columnDefs.map((col) => col.header).toList();
+      sheet.appendRow(headers);
 
-      // Add data rows
-      for (var data in allData) {
-        sheet.appendRow(_columnDefs.map((col) {
-          final value = data[col.key] ?? '';
-          if (col.key.endsWith('Cost') ||
-              col.key.endsWith('Income') ||
-              col.key.endsWith('Expense') ||
-              col.key.endsWith('Price') ||
-              col.key.endsWith('Value')) {
-            return double.tryParse(value.toString()) ?? value;
-          }
-          return value.toString();
-        }).toList());
+      // Add data rows in batches to avoid memory issues
+      final int batchSize = 1000; // Process 1000 rows at a time
+      int processedRows = 0;
+      
+      for (int i = 0; i < allData.length; i += batchSize) {
+        final end = (i + batchSize < allData.length) ? i + batchSize : allData.length;
+        final batch = allData.sublist(i, end);
+        
+        for (var data in batch) {
+          List<dynamic> row = _columnDefs.map((col) {
+            final value = data[col.key] ?? '';
+            // Handle numeric values for Excel
+            if (col.key.endsWith('Cost') ||
+                col.key.endsWith('Income') ||
+                col.key.endsWith('Expense') ||
+                col.key.endsWith('Price') ||
+                col.key.endsWith('Value') ||
+                col.key.contains('LandSize') ||
+                col.key.contains('Production') ||
+                col.key.contains('Quantity')) {
+              final numValue = double.tryParse(value.toString());
+              return numValue ?? value.toString();
+            }
+            return value.toString();
+          }).toList();
+          
+          sheet.appendRow(row);
+          processedRows++;
+        }
+        
+        // Update progress every batch
+        if (processedRows % batchSize == 0) {
+          print("Processed $processedRows rows...");
+        }
       }
 
+      print("Completed processing $processedRows rows");
+
+      // Encode the Excel file
       final encodedBytes = excel.encode();
-      final fileName = 'Farmers_Data_${DateTime.now().millisecondsSinceEpoch}.xlsx';
-
-      if (kIsWeb) {
-        // Web export implementation would go here
-        // Typically involves creating a download link
-      } else {
-        await _requestStoragePermission();
-
-        final dir = await getApplicationDocumentsDirectory();
-        final filePath = p.join(dir.path, fileName);
-        final file = File(filePath);
-        await file.writeAsBytes(encodedBytes!);
-        await Share.shareXFiles([XFile(file.path)], text: 'Farmers Data');
+      
+      if (encodedBytes == null) {
+        throw Exception('Failed to encode Excel file');
       }
+
+      final fileName = 'Farmers_Data_${DateFormat('yyyyMMdd_HHmmss').format(DateTime.now())}.xlsx';
+
+      // Close the progress dialog
+      if (!mounted) return;
+      Navigator.of(context).pop();
+
+      // Only share the file (removed download logic)
+      await _shareFile(encodedBytes, fileName, context);
+
+      print("Excel export completed successfully: $fileName");
+
     } catch (e) {
+      // Close any open dialogs on error
+      Navigator.of(context).pop();
       print("Error exporting to Excel: $e");
       ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Export failed: ${e.toString()}')));
+        SnackBar(
+          content: Text('Export failed: ${e.toString()}'),
+          backgroundColor: Colors.red,
+          duration: Duration(seconds: 5),
+        ),
+      );
     }
   }
 
-  Future<void> _requestStoragePermission() async {
-    if (kIsWeb) return;
-
-    final status = await Permission.storage.status;
-
-    if (!status.isGranted) {
-      final result = await Permission.storage.request();
-
-      if (!result.isGranted) {
-        print("Storage permission denied.");
-        if (result.isPermanentlyDenied) {
-          openAppSettings();
-        }
+  // Unified file sharing method
+  Future<void> _shareFile(List<int> bytes, String fileName, BuildContext context) async {
+    try {
+      if (kIsWeb) {
+        // For web, create a temporary file and share (if supported by browser)
+        _shareFileOnWeb(bytes, fileName, context);
+      } else {
+        // For mobile, save temporarily and share
+        await _shareFileOnMobile(bytes, fileName, context);
       }
+    } catch (e) {
+      print("File sharing error: $e");
+      rethrow;
+    }
+  }
+
+   // Web file sharing implementation
+void _shareFileOnWeb(List<int> bytes, String fileName, BuildContext context) {
+  try {
+    // Create a Blob and download link for web
+    final blob = html.Blob([bytes], 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    final url = html.Url.createObjectUrlFromBlob(blob);
+    final anchor = html.AnchorElement(href: url)
+      ..setAttribute('download', fileName)
+      ..click();
+    html.Url.revokeObjectUrl(url);
+    
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('Excel file is ready for sharing!'),
+        backgroundColor: Colors.green,
+      ),
+    );
+  } catch (e) {
+    print("Web file sharing error: $e");
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('File sharing failed: ${e.toString()}'),
+        backgroundColor: Colors.red,
+      ),
+    );
+  }
+}
+
+  // Mobile file sharing implementation
+  Future<void> _shareFileOnMobile(List<int> bytes, String fileName, BuildContext context) async {
+    try {
+      // Get temporary directory to store file for sharing
+      final tempDir = await getTemporaryDirectory();
+      final filePath = p.join(tempDir.path, fileName);
+      final file = File(filePath);
+      
+      // Write file to temporary location
+      await file.writeAsBytes(bytes, flush: true);
+      
+      print("File prepared for sharing at: $filePath");
+      print("File size: ${bytes.length} bytes");
+
+      // Share the file using the share package
+      await Share.shareXFiles(
+        [XFile(file.path)], 
+        text: 'Farmers Data Export - ${DateFormat('dd MMM yyyy HH:mm').format(DateTime.now())}',
+        subject: 'Farmers Data Excel Export',
+      );
+
+      // Clean up: delete temporary file after a delay
+      Future.delayed(Duration(seconds: 30), () async {
+        try {
+          if (await file.exists()) {
+            await file.delete();
+            print("Temporary file cleaned up: $filePath");
+          }
+        } catch (e) {
+          print("Error cleaning up temporary file: $e");
+        }
+      });
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Excel file shared successfully!'),
+          backgroundColor: Colors.green,
+        ),
+      );
+    } catch (e) {
+      print("Mobile file sharing error: $e");
+      rethrow;
     }
   }
 
@@ -678,12 +846,14 @@ Future<void> _exportToExcel(BuildContext context) async {
                 },
               ),
               cells: _columnDefs.map((col) {
-                final value = data[col.key]?.toString() ?? '';
+                final value = data[col.key]?.toString() ?? '-';
+                final displayValue = value.isEmpty ? '-' : value;
+                
                 return DataCell(
                   Container(
                     constraints: BoxConstraints(minWidth: 120),
                     child: Text(
-                      value,
+                      displayValue,
                       style: TextStyle(fontSize: 11),
                       textAlign: col.alignment,
                       maxLines: 2,

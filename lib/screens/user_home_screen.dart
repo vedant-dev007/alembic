@@ -1,6 +1,8 @@
 import 'package:apmc/screens/AnimalHusbandryDataScreen.dart';
+import 'package:apmc/screens/MergedInterventionDataScreen.dart';
 import 'package:apmc/screens/add_admin.dart';
 import 'package:apmc/screens/admin_info.dart';
+import 'package:apmc/screens/edit_farm_expense_screen.dart';
 import 'package:apmc/screens/login_screen.dart';
 import 'package:apmc/screens/settings_page.dart';
 import 'package:apmc/screens/users_info.dart';
@@ -9,7 +11,7 @@ import 'package:flutter/material.dart';
 import 'package:apmc/screens/Product_info.dart';
 import 'package:apmc/screens/dashboard_page.dart';
 import 'package:apmc/screens/order_info.dart';
-import 'package:apmc/screens/sales_info.dart';
+import 'package:apmc/screens/add_Product_info.dart';
 import 'package:apmc/screens/shop_info.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
@@ -25,8 +27,14 @@ class _UserHomeScreenState extends State<UserHomeScreen> {
     {'title': 'No of farmers', 'icon':FontAwesomeIcons.personDigging, 'screen': FarmerDetailsOnlyScreen()},
     {'title': 'farmers increase income', 'icon': Icons.trending_up, 'screen': PositiveNetIncomeScreen()},
     {'title': 'farmers decrease input cost', 'icon': Icons.trending_down, 'screen': NegativeNetIncomeScreen()},
-        {'title': 'farmers Cow increase Milk', 'icon': FontAwesomeIcons.cow, 'screen': AnimalHusbandryDataScreen()},
-
+    {'title': 'farmers Cow increase Milk', 'icon': FontAwesomeIcons.cow, 'screen': AnimalHusbandryDataScreen()},
+    {'title': 'farmers Intervention', 'icon': FontAwesomeIcons.toolbox, 'screen': MergedInterventionDataScreen()},
+    {
+      'title': 'Edit/Delete Farmer crop Details',
+      'icon': FontAwesomeIcons.penToSquare,
+      'goThroughRationCard': true,
+      'screenBuilder': (String rationCardNo) => EditFarmExpenseListScreen(rationCardNo: rationCardNo),
+    },
   ];
 
   @override
@@ -74,10 +82,21 @@ class _UserHomeScreenState extends State<UserHomeScreen> {
                     title: item['title'],
                     icon: item['icon'],
                     onTap: () {
-                      Navigator.push(
-                        context,
-                        MaterialPageRoute(builder: (_) => item['screen']),
-                      );
+                      if (item['goThroughRationCard'] == true) {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => RationCardScreen(
+                              nextScreen: (rationCardNo) => item['screenBuilder'](rationCardNo),
+                            ),
+                          ),
+                        );
+                      } else {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(builder: (_) => item['screen']),
+                        );
+                      }
                     },
                   );
                 },

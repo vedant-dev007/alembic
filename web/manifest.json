@@ -1,6 +1,6 @@
 {
-    "name": "apmc",
-    "short_name": "apmc",
+    "name": "alembic FEP",
+    "short_name": "alembic FEP",
     "start_url": ".",
     "display": "standalone",
     "background_color": "#0175C2",

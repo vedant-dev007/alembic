@@ -36,10 +36,6 @@ class _FarmerDetailsOnlyScreenState extends State<FarmerDetailsOnlyScreen> {
     ColumnDef('Village', 'village', TextAlign.left),
     ColumnDef('Block', 'block', TextAlign.left),
     ColumnDef('Mobile', 'mobile', TextAlign.center),
-    ColumnDef('Land Size', 'landSize', TextAlign.center),
-    ColumnDef('Field Name', 'fieldName', TextAlign.left),
-    ColumnDef('District', 'district', TextAlign.left),
-    ColumnDef('Survey Numbers', 'surveyNumbers', TextAlign.left),
     ColumnDef('Timestamp', 'timestamp', TextAlign.center),
   ];
 
@@ -92,6 +88,7 @@ class _FarmerDetailsOnlyScreenState extends State<FarmerDetailsOnlyScreen> {
     }
 
     final snapshot = await query.get();
+    if (!mounted) return;
     if (snapshot.docs.isNotEmpty) {
       _lastDocument = snapshot.docs.last;
     } else {
@@ -102,22 +99,13 @@ class _FarmerDetailsOnlyScreenState extends State<FarmerDetailsOnlyScreen> {
       final docData = doc.data() as Map<String, dynamic>?;
       return {
         'docId': doc.id,
-        'rationCard': docData != null ? docData['rationCard'] ?? '' : '',
-        'farmerName': docData != null ? docData['farmerName'] ?? '' : '',
-        'village': docData != null ? docData['village'] ?? '' : '',
-        'block': docData != null ? docData['block'] ?? '' : '',
-        'mobile': docData != null ? docData['mobile'] ?? '' : '',
-        'landSize':
-            docData != null ? docData['landSize']?.toString() ?? '' : '',
-        'fieldName': docData != null ? docData['fieldName'] ?? '' : '',
-        'district': docData != null ? docData['district'] ?? '' : '',
-        'surveyNumbers': docData != null
-            ? (docData['surveyNumbers'] is List)
-                ? (docData['surveyNumbers'] as List).join(', ')
-                : docData['surveyNumbers']?.toString() ?? ''
-            : '',
+        'rationCard': docData != null ? docData['rationCard'] ?? '-' : '-',
+        'farmerName': docData != null ? docData['farmerName'] ?? '-' : '-',
+        'village': docData != null ? docData['village'] ?? '-' : '-',
+        'block': docData != null ? docData['block'] ?? '-' : '-',
+        'mobile': docData != null ? docData['mobile'] ?? '-' : '-',
         'timestamp':
-            docData != null ? _formatTimestamp(docData['timestamp']) : '',
+            docData != null ? _formatTimestamp(docData['timestamp']) : '-',
       };
     }).toList();
 
@@ -129,11 +117,15 @@ class _FarmerDetailsOnlyScreenState extends State<FarmerDetailsOnlyScreen> {
   }
 
   String _formatTimestamp(dynamic timestamp) {
-    if (timestamp == null) return '';
+    if (timestamp == null) return '-';
     if (timestamp is Timestamp) {
       return DateFormat('dd MMM yyyy HH:mm').format(timestamp.toDate());
     }
     return timestamp.toString();
+  }
+
+  String _formatValueForDisplay(dynamic value) {
+    return value?.toString() ?? '-';
   }
 
   void _showFarmerDetails(Map<String, dynamic> farmer) async {
@@ -150,6 +142,8 @@ class _FarmerDetailsOnlyScreenState extends State<FarmerDetailsOnlyScreen> {
         ? (data['surveyNumbers'] as List).join(', ')
         : data['surveyNumbers']?.toString() ?? '';
 
+    if (!mounted) return;
+
     showDialog(
       context: context,
       builder: (context) => AlertDialog(
@@ -163,10 +157,10 @@ class _FarmerDetailsOnlyScreenState extends State<FarmerDetailsOnlyScreen> {
               _buildDetailRow('Village', data['village'] ?? ''),
               _buildDetailRow('Block', data['block'] ?? ''),
               _buildDetailRow('Mobile', data['mobile'] ?? ''),
-              _buildDetailRow('Land Size', data['landSize']?.toString() ?? ''),
-              _buildDetailRow('Field Name', data['fieldName'] ?? ''),
-              _buildDetailRow('District', data['district'] ?? ''),
-              _buildDetailRow('Survey Numbers', surveyNumbers),
+              // _buildDetailRow('Land Size', data['landSize']?.toString() ?? ''),
+              // _buildDetailRow('Field Name', data['fieldName'] ?? ''),
+              // _buildDetailRow('District', data['district'] ?? ''),
+              // _buildDetailRow('Survey Numbers', surveyNumbers),
               _buildDetailRow('Timestamp', _formatTimestamp(data['timestamp'])),
             ],
           ),
@@ -238,16 +232,12 @@ class _FarmerDetailsOnlyScreenState extends State<FarmerDetailsOnlyScreen> {
                 },
               ),
               cells: [
-                DataCell(Text(row['rationCard'])),
-                DataCell(Text(row['farmerName'])),
-                DataCell(Text(row['village'])),
-                DataCell(Text(row['block'])),
-                DataCell(Text(row['mobile'])),
-                DataCell(Text(row['landSize'])),
-                DataCell(Text(row['fieldName'])),
-                DataCell(Text(row['district'])),
-                DataCell(Text(row['surveyNumbers'])),
-                DataCell(Text(row['timestamp'])),
+                DataCell(Text(_formatValueForDisplay(row['rationCard']))),
+                DataCell(Text(_formatValueForDisplay(row['farmerName']))),
+                DataCell(Text(_formatValueForDisplay(row['village']))),
+                DataCell(Text(_formatValueForDisplay(row['block']))),
+                DataCell(Text(_formatValueForDisplay(row['mobile']))),
+                DataCell(Text(_formatValueForDisplay(row['timestamp']))),
               ],
             );
           }).toList(),
